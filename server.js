@@ -2,25 +2,23 @@ require("dotenv").config();
 const express = require("express");
 const cors = require("cors");
 const axios = require("axios");
+const path = require("path");
 
 const app = express();
 app.use(cors());
 app.use(express.json());
 
+// ✅ STATIC FILES SERVE (IMPORTANT FIX)
+app.use(express.static(path.join(__dirname, "public")));
+
 const PORT = process.env.PORT || 3000;
 
 // ================== KEYS ==================
-const groqKeys = process.env.GROQ_KEYS.split(",");
-const openrouterKeys = process.env.OPENROUTER_KEYS.split(",");
+const groqKeys = process.env.GROQ_KEYS ? process.env.GROQ_KEYS.split(",") : [];
+const openrouterKeys = process.env.OPENROUTER_KEYS ? process.env.OPENROUTER_KEYS.split(",") : [];
 
 let groqIndex = 0;
 let orIndex = 0;
-
-function getKey(keys, indexRef) {
-  const key = keys[indexRef];
-  indexRef = (indexRef + 1) % keys.length;
-  return key;
-}
 
 // ================== LIMIT ==================
 const userLimits = {};
@@ -41,8 +39,10 @@ function checkLimit(ip) {
 
 // ================== APIs ==================
 
-// 🔥 GROQ (MAIN)
+// 🔥 GROQ
 async function callGroq(prompt) {
+  if (!groqKeys.length) throw new Error("No GROQ keys");
+
   const key = groqKeys[groqIndex];
   groqIndex = (groqIndex + 1) % groqKeys.length;
 
@@ -63,8 +63,10 @@ async function callGroq(prompt) {
   return res.data.choices[0].message.content;
 }
 
-// 🔥 OPENROUTER (BACKUP)
+// 🔥 OPENROUTER
 async function callOpenRouter(prompt) {
+  if (!openrouterKeys.length) throw new Error("No OpenRouter keys");
+
   const key = openrouterKeys[orIndex];
   orIndex = (orIndex + 1) % openrouterKeys.length;
 
@@ -85,8 +87,10 @@ async function callOpenRouter(prompt) {
   return res.data.choices[0].message.content;
 }
 
-// 🔥 GEMINI (BACKUP)
+// 🔥 GEMINI
 async function callGemini(prompt) {
+  if (!process.env.GEMINI_KEY) throw new Error("No Gemini key");
+
   const res = await axios.post(
     `https://generativelanguage.googleapis.com/v1/models/gemini-1.5-flash:generateContent?key=${process.env.GEMINI_KEY}`,
     {
@@ -125,7 +129,7 @@ async function askAI(prompt) {
 
 // ================== API ==================
 app.post("/api", async (req, res) => {
-  const ip = req.ip;
+  const ip = req.headers["x-forwarded-for"] || req.socket.remoteAddress;
 
   if (!checkLimit(ip)) {
     return res.json({ reply: "⚠️ Daily limit reached (20 msgs)" });
@@ -133,16 +137,21 @@ app.post("/api", async (req, res) => {
 
   const { message } = req.body;
 
+  if (!message) {
+    return res.json({ reply: "⚠️ Message missing" });
+  }
+
   const reply = await askAI(message);
 
   res.json({ reply });
 });
 
-// ================== TEST ==================
+// ================== ROOT FIX ==================
 app.get("/", (req, res) => {
-  res.send("🔥 AI Server Running");
+  res.sendFile(path.join(__dirname, "public", "index.html"));
 });
 
+// ================== START ==================
 app.listen(PORT, () => {
-  console.log(`🔥 Server running http://localhost:${PORT}`);
+  console.log(`🔥 Server running on port ${PORT}`);
 });
